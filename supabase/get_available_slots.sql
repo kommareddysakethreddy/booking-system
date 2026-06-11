@@ -1,4 +1,4 @@
--- Run in Supabase SQL Editor.
+-- Run after schema.sql in the Supabase SQL Editor.
 -- Returns future time slots with no matching booking (globally accurate availability).
 
 CREATE OR REPLACE FUNCTION public.get_available_slots()

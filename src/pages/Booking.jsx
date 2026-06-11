@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from 'react'
+import { useCallback, useEffect, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
+import AppointmentDetails from '../components/AppointmentDetails'
+import ConfirmationModal from '../components/ConfirmationModal'
 import { useAuth } from '../context/AuthContext'
 import {
-  SERVICE_NAME,
   UPCOMING_BOOKING_MESSAGE,
   buildSuccessMessage,
   formatDate,
@@ -14,70 +15,74 @@ import { supabase } from '../lib/supabase'
 function Booking() {
   const { user } = useAuth()
   const [slots, setSlots] = useState([])
-  const [loading, setLoading] = useState(true)
-  const [hasUpcoming, setHasUpcoming] = useState(false)
-  const [bookingSuccess, setBookingSuccess] = useState(false)
+  const [status, setStatus] = useState('loading')
   const [confirmSlot, setConfirmSlot] = useState(null)
   const [bookingSlotId, setBookingSlotId] = useState(null)
-  const [message, setMessage] = useState('')
-  const [isError, setIsError] = useState(false)
+  const [message, setMessage] = useState(null)
+  const statusRef = useRef(status)
 
-  const loadAvailableSlots = useCallback(async () => {
-    const { data, error } = await supabase.rpc('get_available_slots')
+  useEffect(() => {
+    statusRef.current = status
+  }, [status])
 
-    if (error) {
-      setIsError(true)
-      setMessage(error.message)
-      setSlots([])
-      return false
-    }
-
-    setSlots(data ?? [])
-    return true
-  }, [])
-
-  const initializePage = useCallback(async () => {
-    setLoading(true)
-    setIsError(false)
+  const refreshBookingPage = useCallback(async () => {
+    setStatus('loading')
 
     if (!user) {
-      setHasUpcoming(false)
       setSlots([])
-      setLoading(false)
+      setStatus('ready')
       return
     }
 
     try {
       const upcoming = await userHasUpcomingBooking(supabase, user.id)
-      setHasUpcoming(upcoming)
 
       if (upcoming) {
-        setIsError(true)
-        setMessage(UPCOMING_BOOKING_MESSAGE)
         setSlots([])
-        setLoading(false)
+        setStatus('has-upcoming')
+        setMessage({ type: 'error', text: UPCOMING_BOOKING_MESSAGE })
         return
       }
 
-      await loadAvailableSlots()
+      const { data, error } = await supabase.rpc('get_available_slots')
+
+      if (error) {
+        setSlots([])
+        setStatus('error')
+        setMessage({ type: 'error', text: error.message })
+        return
+      }
+
+      setSlots(data ?? [])
+      setStatus('ready')
     } catch (error) {
-      setIsError(true)
-      setMessage(error.message)
       setSlots([])
+      setStatus('error')
+      setMessage({ type: 'error', text: error.message })
+    }
+  }, [user])
+
+  const reloadAvailableSlots = useCallback(async () => {
+    const { data, error } = await supabase.rpc('get_available_slots')
+
+    if (error) {
+      setStatus('error')
+      setMessage({ type: 'error', text: error.message })
+      setSlots([])
+      return
     }
 
-    setLoading(false)
-  }, [user, loadAvailableSlots])
+    setSlots(data ?? [])
+    setStatus('ready')
+  }, [])
 
   useEffect(() => {
-    if (!bookingSuccess) {
-      initializePage()
-    }
-  }, [initializePage, bookingSuccess])
+    if (statusRef.current === 'success') return
+    refreshBookingPage()
+  }, [refreshBookingPage])
 
   function openConfirmModal(slot) {
-    setMessage('')
-    setIsError(false)
+    setMessage(null)
     setConfirmSlot(slot)
   }
 
@@ -89,15 +94,13 @@ function Booking() {
     if (!confirmSlot || !user) return
 
     setBookingSlotId(confirmSlot.id)
-    setMessage('')
-    setIsError(false)
+    setMessage(null)
 
     try {
       const upcoming = await userHasUpcomingBooking(supabase, user.id)
       if (upcoming) {
-        setHasUpcoming(true)
-        setIsError(true)
-        setMessage(UPCOMING_BOOKING_MESSAGE)
+        setStatus('has-upcoming')
+        setMessage({ type: 'error', text: UPCOMING_BOOKING_MESSAGE })
         setConfirmSlot(null)
         setBookingSlotId(null)
         return
@@ -109,18 +112,20 @@ function Booking() {
       })
 
       if (error) {
-        setIsError(true)
         if (error.code === '23505') {
-          setMessage('This slot was just booked. Please choose another slot.')
+          setMessage({
+            type: 'error',
+            text: 'This slot was just booked. Please choose another slot.',
+          })
         } else if (error.message?.includes('upcoming appointment')) {
-          setHasUpcoming(true)
-          setMessage(UPCOMING_BOOKING_MESSAGE)
+          setStatus('has-upcoming')
+          setMessage({ type: 'error', text: UPCOMING_BOOKING_MESSAGE })
         } else {
-          setMessage(error.message)
+          setMessage({ type: 'error', text: error.message })
         }
         setConfirmSlot(null)
         setBookingSlotId(null)
-        await loadAvailableSlots()
+        await reloadAvailableSlots()
         return
       }
 
@@ -156,62 +161,35 @@ function Booking() {
 
       setConfirmSlot(null)
       setBookingSlotId(null)
-      setBookingSuccess(true)
-      setHasUpcoming(true)
-      setIsError(false)
-      setMessage(confirmationMessage)
+      setStatus('success')
+      setMessage({ type: 'success', text: confirmationMessage })
       setSlots([])
     } catch (error) {
-      setIsError(true)
-      setMessage(error.message)
+      setMessage({ type: 'error', text: error.message })
       setConfirmSlot(null)
       setBookingSlotId(null)
     }
   }
 
   async function handleBookAnother() {
-    setBookingSuccess(false)
-    setMessage('')
-    setIsError(false)
-    setLoading(true)
-
-    if (!user) {
-      setLoading(false)
-      return
-    }
-
-    try {
-      const upcoming = await userHasUpcomingBooking(supabase, user.id)
-      setHasUpcoming(upcoming)
-
-      if (upcoming) {
-        setIsError(true)
-        setMessage(UPCOMING_BOOKING_MESSAGE)
-        setSlots([])
-      } else {
-        await loadAvailableSlots()
-      }
-    } catch (error) {
-      setIsError(true)
-      setMessage(error.message)
-      setSlots([])
-    }
-
-    setLoading(false)
+    setMessage(null)
+    await refreshBookingPage()
   }
+
+  const isBooking = bookingSlotId === confirmSlot?.id
 
   return (
     <div className="page">
       <h1>Book an Appointment</h1>
 
-      {!bookingSuccess && !hasUpcoming && (
+      {status === 'ready' && user && (
         <p>Choose an available time slot below.</p>
       )}
 
       {message && (
-        <p className={`form-message ${isError ? 'error' : 'success'}`}>
-          {message}
-          {isError && message.includes('log in') && (
+        <p className={`form-message ${message.type === 'error' ? 'error' : 'success'}`}>
+          {message.text}
+          {message.type === 'error' && message.text.includes('log in') && (
             <>
               {' '}
               <Link to="/login">Go to login</Link>
@@ -220,7 +198,7 @@ function Booking() {
         </p>
       )}
 
-      {bookingSuccess ? (
+      {status === 'success' ? (
         <div className="booking-actions">
           <Link to="/my-bookings" className="action-button primary">
             View My Bookings
@@ -233,13 +211,13 @@ function Booking() {
             Book Another Appointment
           </button>
         </div>
-      ) : hasUpcoming && !loading ? (
+      ) : status === 'has-upcoming' ? (
         <div className="booking-actions">
           <Link to="/my-bookings" className="action-button primary">
             View My Bookings
           </Link>
         </div>
-      ) : loading ? (
+      ) : status === 'loading' ? (
         <p>Loading available slots…</p>
       ) : !user ? (
         <p>
@@ -266,61 +244,24 @@ function Booking() {
             </li>
           ))}
         </ul>
-      ) : !isError ? (
+      ) : status !== 'error' ? (
         <p>No available slots right now.</p>
       ) : null}
 
       {confirmSlot && (
-        <div className="modal-overlay" onClick={closeConfirmModal}>
-          <div
-            className="modal"
-            onClick={(event) => event.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="confirm-booking-title"
-          >
-            <h2 id="confirm-booking-title">Confirm Booking</h2>
-            <p>Are you sure you want to book this appointment?</p>
-            <dl className="modal-details">
-              <div>
-                <dt>Service</dt>
-                <dd>{SERVICE_NAME}</dd>
-              </div>
-              <div>
-                <dt>Date</dt>
-                <dd>{formatDate(confirmSlot.start_time)}</dd>
-              </div>
-              <div>
-                <dt>Start time</dt>
-                <dd>{formatTime(confirmSlot.start_time)}</dd>
-              </div>
-              <div>
-                <dt>End time</dt>
-                <dd>{formatTime(confirmSlot.end_time)}</dd>
-              </div>
-            </dl>
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="action-button primary"
-                onClick={handleConfirmBooking}
-                disabled={bookingSlotId === confirmSlot.id}
-              >
-                {bookingSlotId === confirmSlot.id
-                  ? 'Booking…'
-                  : 'Confirm Booking'}
-              </button>
-              <button
-                type="button"
-                className="action-button secondary"
-                onClick={closeConfirmModal}
-                disabled={bookingSlotId === confirmSlot.id}
-              >
-                Cancel
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmationModal
+          title="Confirm Booking"
+          titleId="confirm-booking-title"
+          message="Are you sure you want to book this appointment?"
+          confirmText="Confirm Booking"
+          loadingText="Booking…"
+          cancelText="Cancel"
+          onConfirm={handleConfirmBooking}
+          onCancel={closeConfirmModal}
+          loading={isBooking}
+        >
+          <AppointmentDetails appointment={confirmSlot} />
+        </ConfirmationModal>
       )}
     </div>
   )

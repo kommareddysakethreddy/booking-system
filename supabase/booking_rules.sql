@@ -1,7 +1,9 @@
--- Run in Supabase SQL Editor.
+-- Run after schema.sql and get_available_slots.sql in the Supabase SQL Editor.
 -- Adds cancellation policy and one-upcoming-appointment-per-user protection.
 
 -- A. Users can delete only their own future bookings
+DROP POLICY IF EXISTS "Users can delete own future bookings" ON public.bookings;
+
 CREATE POLICY "Users can delete own future bookings"
   ON public.bookings
   FOR DELETE

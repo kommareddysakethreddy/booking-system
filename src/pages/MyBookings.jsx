@@ -1,5 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { Link } from 'react-router-dom'
+import AppointmentDetails from '../components/AppointmentDetails'
+import ConfirmationModal from '../components/ConfirmationModal'
 import { useAuth } from '../context/AuthContext'
 import {
   SERVICE_NAME,
@@ -31,7 +33,6 @@ function MyBookings() {
       .from('bookings')
       .select('id, created_at, time_slots(start_time, end_time)')
       .eq('user_id', user.id)
-      .order('created_at', { ascending: false })
 
     if (queryError) {
       setError(queryError.message)
@@ -95,6 +96,8 @@ function MyBookings() {
     )
   }
 
+  const isCancelling = cancellingId === cancelBooking?.id
+
   return (
     <div className="page">
       <h1>My Bookings</h1>
@@ -147,57 +150,20 @@ function MyBookings() {
       )}
 
       {cancelBooking && (
-        <div className="modal-overlay" onClick={() => setCancelBooking(null)}>
-          <div
-            className="modal"
-            onClick={(event) => event.stopPropagation()}
-            role="dialog"
-            aria-modal="true"
-            aria-labelledby="cancel-booking-title"
-          >
-            <h2 id="cancel-booking-title">Cancel Appointment</h2>
-            <p>Are you sure you want to cancel this appointment?</p>
-            {cancelBooking.time_slots && (
-              <dl className="modal-details">
-                <div>
-                  <dt>Service</dt>
-                  <dd>{SERVICE_NAME}</dd>
-                </div>
-                <div>
-                  <dt>Date</dt>
-                  <dd>{formatDate(cancelBooking.time_slots.start_time)}</dd>
-                </div>
-                <div>
-                  <dt>Time</dt>
-                  <dd>
-                    {formatTime(cancelBooking.time_slots.start_time)} –{' '}
-                    {formatTime(cancelBooking.time_slots.end_time)}
-                  </dd>
-                </div>
-              </dl>
-            )}
-            <div className="modal-actions">
-              <button
-                type="button"
-                className="action-button danger"
-                onClick={handleConfirmCancel}
-                disabled={cancellingId === cancelBooking.id}
-              >
-                {cancellingId === cancelBooking.id
-                  ? 'Cancelling…'
-                  : 'Confirm Cancel'}
-              </button>
-              <button
-                type="button"
-                className="action-button secondary"
-                onClick={() => setCancelBooking(null)}
-                disabled={cancellingId === cancelBooking.id}
-              >
-                Keep Appointment
-              </button>
-            </div>
-          </div>
-        </div>
+        <ConfirmationModal
+          title="Cancel Appointment"
+          titleId="cancel-booking-title"
+          message="Are you sure you want to cancel this appointment?"
+          confirmText="Confirm Cancel"
+          loadingText="Cancelling…"
+          cancelText="Keep Appointment"
+          onConfirm={handleConfirmCancel}
+          onCancel={() => setCancelBooking(null)}
+          loading={isCancelling}
+          danger
+        >
+          <AppointmentDetails appointment={cancelBooking} combineTime />
+        </ConfirmationModal>
       )}
     </div>
   )

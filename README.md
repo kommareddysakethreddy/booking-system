@@ -1,159 +1,131 @@
 # Booking System
 
-A customer appointment booking app. Users sign up, log in, view available time slots, book one upcoming appointment, and manage bookings including cancellation.
+A full-stack appointment booking app where users can sign up, log in, view available time slots, book one upcoming appointment, view their bookings, and cancel future appointments.
 
-## Stack
+## Live Demo
 
-| Layer | Technology |
-|-------|------------|
-| Frontend | React + Vite + React Router |
-| Auth | Supabase Auth (`auth.users`) |
-| Database | Supabase Postgres |
-| Serverless | Netlify Functions |
-| AI (optional) | Claude API via `ANTHROPIC_API_KEY` |
+Live URL: `https://aibookingsystem.netlify.app/login`
+
+## Key Features
+
+* User signup, login, and logout with Supabase Auth
+* View globally available appointment slots
+* Book an appointment with confirmation before submission
+* Custom success message after booking
+* View only the logged-in user's bookings
+* Cancel future appointments
+* Prevent two users from booking the same slot
+* Prevent one user from holding multiple upcoming appointments
+* Netlify serverless function for Claude-powered confirmation messages with fallback behavior
+* Prompt log included to explain AI usage, design decisions, and tradeoffs
+
+## Tech Stack
+
+| Layer          | Technology                                           |
+| -------------- | ---------------------------------------------------- |
+| Frontend       | React, Vite, React Router                            |
+| Auth           | Supabase Auth                                        |
+| Database       | Supabase Postgres                                    |
+| Backend Logic  | Supabase RLS, RPC, triggers                          |
+| Serverless     | Netlify Functions                                    |
+| AI Integration | Claude API through `ANTHROPIC_API_KEY` with fallback |
 
 ## Architecture
 
-```
-Browser (React)
-  ├── Supabase Auth     → signup, login, session
-  ├── Supabase Postgres → time_slots, bookings (via RLS + RPC)
-  └── Netlify Function  → Claude confirmation (server-side only)
-```
-
-**Pages**
-
-- `/login`, `/signup` — authentication
-- `/book` — view available slots and book
-- `/my-bookings` — view and cancel future appointments
-
-**Auth state**
-
-`AuthContext` reads the Supabase session once and shares `user` across pages. Supabase Auth remains the source of truth.
-
-## Database design
-
-Intentionally simple — no `services` table, no `is_booked` column.
-
-| Table | Purpose |
-|-------|---------|
-| `auth.users` | Managed by Supabase Auth |
-| `time_slots` | Available appointment windows (`start_time`, `end_time`) |
-| `bookings` | Links `user_id` → `time_slot_id` |
-
-**Availability** is derived from `bookings`: a slot is available when no row exists with that `time_slot_id`.
-
-**SQL scripts** (run in Supabase SQL Editor, in order):
-
-1. `supabase/get_available_slots.sql` — RPC for globally accurate availability
-2. `supabase/booking_rules.sql` — cancellation DELETE policy + one-upcoming trigger
-
-## Supabase RLS
-
-| Policy | Effect |
-|--------|--------|
-| Authenticated users can view `time_slots` | Anyone logged in sees slots |
-| Users can view own `bookings` | My Bookings shows only your rows |
-| Users can insert own `bookings` | `user_id` must match `auth.uid()` |
-| Users can delete own future `bookings` | Cancel only before `start_time` |
-
-`get_available_slots()` uses `SECURITY DEFINER` to check all bookings for availability without exposing other users' booking details.
-
-## Double-booking prevention
-
-Two independent protections:
-
-1. **Slot-level** — `UNIQUE (bookings.time_slot_id)` prevents two users from booking the same slot.
-2. **User-level** — `BEFORE INSERT` trigger blocks a user from holding more than one upcoming appointment. Past appointments do not block new bookings.
-
-## Cancellation
-
-- Future appointments show **Cancel Appointment** on My Bookings.
-- Past appointments show **Completed** with no cancel option.
-- Deleting a booking row makes the slot available again via `get_available_slots()`.
-
-## Environment variables
-
-Copy `.env.example` to `.env`:
-
-```bash
-cp .env.example .env
+```text
+Browser / React
+  ├── Supabase Auth
+  │     └── signup, login, session management
+  ├── Supabase Postgres
+  │     └── time_slots, bookings, RLS, RPC, triggers
+  └── Netlify Function
+        └── Claude confirmation message generation
 ```
 
-| Variable | Where used | Required |
-|----------|------------|----------|
-| `VITE_SUPABASE_URL` | React app | Yes |
-| `VITE_SUPABASE_ANON_KEY` | React app | Yes |
-| `ANTHROPIC_API_KEY` | Netlify Function only | No |
+## Database Structure
 
-**Security rules**
+![Database structure diagram](docs/database-structure.png)
 
-- Never commit `.env` (listed in `.gitignore`)
-- Never prefix `ANTHROPIC_API_KEY` with `VITE_`
-- Never hardcode secrets in source code
+## Database Design
+
+The schema is intentionally simple and focused on the core booking flow.
+
+| Table        | Purpose                                 |
+| ------------ | --------------------------------------- |
+| `auth.users` | Managed by Supabase Auth                |
+| `time_slots` | Stores appointment start and end times  |
+| `bookings`   | Connects a user to a selected time slot |
+
+I intentionally did not add a `services` table or `is_booked` column for the MVP. Availability is derived from the `bookings` table. A slot is available when no booking exists for that `time_slot_id`.
+
+## Booking Rules
+
+The app includes two levels of double-booking prevention:
+
+1. **Slot-level protection**
+   `UNIQUE(bookings.time_slot_id)` prevents two users from booking the same slot.
+
+2. **User-level protection**
+   A database trigger prevents one user from holding multiple upcoming appointments. Past appointments do not block future bookings.
+
+## Supabase setup
+
+Run these SQL scripts in the Supabase SQL Editor, in order:
+
+1. `supabase/schema.sql`
+2. `supabase/get_available_slots.sql`
+3. `supabase/booking_rules.sql`
+
+Then insert future rows into `time_slots` so users have slots to book.
 
 ## Local development
 
 ```bash
 npm install
+cp .env.example .env   # add VITE_SUPABASE_URL and VITE_SUPABASE_ANON_KEY
 npm run dev
 ```
 
-`npm run dev` runs the Vite frontend only. Netlify Functions are not available at this URL.
+| Variable | Required |
+|----------|----------|
+| `VITE_SUPABASE_URL` | Yes |
+| `VITE_SUPABASE_ANON_KEY` | Yes |
+| `ANTHROPIC_API_KEY` | No (Netlify Function only; optional for AI confirmation messages) |
 
-### Testing Netlify Functions locally
+## Project Structure
 
-```bash
-npm install -g netlify-cli
-netlify dev
-```
-
-Set `ANTHROPIC_API_KEY` in `.env` to test live Claude responses.
-
-## Claude API confirmation
-
-After a successful booking insert, the app POSTs to `/.netlify/functions/generate-confirmation`.
-
-| Scenario | Success message shown |
-|----------|----------------------|
-| `ANTHROPIC_API_KEY` set and Claude responds | AI-generated confirmation |
-| No API key configured | Custom message (`Hi Name, your Customer Service Appointment...`) |
-| Function unreachable (local `npm run dev`) | Custom message |
-| Claude API error | Function returns fallback; app shows custom message |
-
-The booking insert always succeeds independently of the AI call.
-
-## Deployment (Netlify)
-
-1. Connect the repository to Netlify.
-2. Build settings are in `netlify.toml`:
-   - Build: `npm run build`
-   - Publish: `dist`
-   - Functions: `netlify/functions`
-   - SPA redirect: all routes → `index.html` (React Router support)
-3. Set environment variables in the Netlify dashboard:
-   - `VITE_SUPABASE_URL`
-   - `VITE_SUPABASE_ANON_KEY`
-   - `ANTHROPIC_API_KEY` (optional)
-
-```bash
-npm run build   # verify locally before deploy
-```
-
-## Project structure
-
-```
+```text
 src/
-  components/     Navbar
+  components/     Navbar, AppointmentDetails, ConfirmationModal
   context/        AuthContext
-  lib/            supabase client, booking helpers
+  lib/            Supabase client and booking helpers
   pages/          Login, Signup, Booking, MyBookings
+
 netlify/
   functions/      generate-confirmation.js
-supabase/         SQL scripts for Supabase setup
+
+supabase/
+  schema.sql
+  get_available_slots.sql
+  booking_rules.sql
+
+docs/
+  database-structure.png
 ```
 
-## Documentation
+## Tradeoffs and Future Improvements
 
-- `PROMPT_LOG.md` — interpretation, prompts, tradeoffs, and design decisions
-- `PROJECT_PLAN.md` — original phased plan
+Within the time-box, I prioritized a working and secure booking flow over extra features.
+
+With more time, I would improve:
+
+* UI polish and responsiveness
+* More reusable components
+* Stronger form validation
+* Better loading and error states
+* Automated tests
+* Admin slot management
+* Email/SMS reminders
+* Natural-language booking with a chatbot
+
+I did not implement the chatbot flow in the MVP because it would require more careful prompt engineering to ask follow-up questions, interpret dates and times, display valid available slots, and safely confirm the final booking.
